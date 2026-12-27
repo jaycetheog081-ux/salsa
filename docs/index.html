@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#C1121F">
+<title>Salsa — Apple ID Sideloading</title>
+<meta name="description" content="Salsa is an on-device Apple ID sideloading app and a-Shell installer. Sign in, pair, sign IPAs and install them without a computer.">
+<link rel="icon" href="icon.png">
+<style>
+  :root{
+    --bg:#FFF8F0; --surface:#FFFFFF; --surface-2:#FBF0E4; --ink:#241B1B; --muted:#746361;
+    --line:rgba(36,27,27,.12); --accent:#C1121F; --accent-2:#8F1D2C; --gold:#E9C46A;
+    --green:#2A9D8F; --radius:20px; --shadow:0 18px 50px rgba(72,25,20,.12);
+  }
+  @media (prefers-color-scheme:dark){
+    :root{--bg:#151011; --surface:#1F1819; --surface-2:#291F20; --ink:#FFF4E6; --muted:#BDA9A5;
+      --line:rgba(255,244,230,.13); --accent:#FF6B6B; --accent-2:#E63946; --shadow:0 18px 50px rgba(0,0,0,.35);}
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:980px;margin:0 auto;padding:0 22px}
+  header{padding:26px 0 10px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .brand{display:flex;align-items:center;gap:12px;font-weight:700;letter-spacing:-.01em}
+  .brand img{width:42px;height:42px;border-radius:11px;box-shadow:0 6px 16px rgba(193,18,31,.28)}
+  nav{display:flex;gap:18px;font-size:14px}
+  nav a{color:var(--muted);font-weight:500}
+  .hero{padding:48px 0 28px;display:grid;grid-template-columns:1.25fr .9fr;gap:34px;align-items:center}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);background:color-mix(in srgb,var(--accent) 10%,transparent);padding:6px 10px;border-radius:999px}
+  h1{font-size:clamp(34px,6vw,58px);line-height:1.02;letter-spacing:-.035em;margin:16px 0 14px}
+  h1 span{color:var(--accent)}
+  .lede{font-size:18px;color:var(--muted);max-width:56ch;margin:0 0 22px}
+  .hero-art{display:flex;justify-content:center}
+  .hero-art img{width:min(250px,70vw);height:auto;border-radius:56px;box-shadow:var(--shadow);border:1px solid var(--line);background:var(--surface)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;border-radius:12px;padding:12px 18px;font:600 15px/1 -apple-system,BlinkMacSystemFont,sans-serif;cursor:pointer;text-decoration:none}
+  .btn.primary{background:var(--accent);color:#fff;box-shadow:0 8px 20px rgba(193,18,31,.25)}
+  .btn.primary:hover{text-decoration:none;filter:brightness(1.05)}
+  .btn.secondary{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
+  .btn.disabled{background:var(--surface-2);color:var(--muted);cursor:not-allowed;border:1px solid var(--line)}
+  .actions{display:flex;flex-wrap:wrap;gap:10px}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);padding:22px}
+  section{padding:18px 0}
+  h2{font-size:26px;letter-spacing:-.02em;margin:0 0 6px}
+  .sub{color:var(--muted);margin:0 0 18px}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .card h3{margin:0 0 6px;font-size:18px;letter-spacing:-.01em}
+  .card p{margin:0 0 12px;color:var(--muted)}
+  .step{display:flex;gap:12px;margin:12px 0}
+  .step-num{flex:none;width:26px;height:26px;border-radius:50%;background:color-mix(in srgb,var(--accent) 12%,transparent);color:var(--accent);display:grid;place-items:center;font-size:13px;font-weight:700}
+  .step b{display:block;font-size:15px}
+  .step span{font-size:14px;color:var(--muted)}
+  .code{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:12px 12px 12px 14px;margin:12px 0;font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;overflow:auto}
+  .code code{white-space:nowrap;color:var(--ink)}
+  .copy{flex:none;border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:8px;padding:6px 9px;font-size:12px;font-weight:600;cursor:pointer}
+  .copy.done{color:var(--green);border-color:color-mix(in srgb,var(--green) 40%,var(--line))}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600;color:var(--green);background:color-mix(in srgb,var(--green) 12%,transparent);padding:4px 9px;border-radius:999px}
+  .notice{font-size:13px;color:var(--muted);border-left:3px solid var(--gold);padding:8px 12px;background:color-mix(in srgb,var(--gold) 12%,transparent);border-radius:0 10px 10px 0}
+  .features{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .feature{padding:16px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
+  .feature b{display:block;margin-bottom:4px}
+  .feature span{font-size:14px;color:var(--muted)}
+  details{border:1px solid var(--line);border-radius:14px;background:var(--surface);padding:14px 16px;margin:8px 0}
+  summary{cursor:pointer;font-weight:600}
+  details p{color:var(--muted);margin:10px 0 0;font-size:14px}
+  footer{padding:42px 0 50px;color:var(--muted);font-size:13px;display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;border-top:1px solid var(--line);margin-top:34px}
+  @media(max-width:760px){.hero{grid-template-columns:1fr;padding-top:26px}.hero-art{order:-1}.hero-art img{width:150px;border-radius:36px}.grid,.features{grid-template-columns:1fr}nav{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand"><img src="icon.png" alt=""><span>Salsa</span></div>
+    <nav>
+      <a href="#install">Install</a>
+      <a href="#features">Features</a>
+      <a href="#direct">Direct</a>
+      <a href="#help">Help</a>
+    </nav>
+  </header>
+
+  <div class="hero">
+    <div>
+      <span class="eyebrow">Apple ID Sideloading</span>
+      <h1>Your apps, signed <span>on device.</span></h1>
+      <p class="lede">Salsa is a native Apple ID sideloading app with an a-Shell installer. Sign in with Apple, pair this iPhone once, sign IPAs locally and install them — no computer, no developer account required.</p>
+      <div class="actions">
+        <a class="btn primary" href="#install">Install with a-Shell</a>
+        <a class="btn secondary" href="#features">What it does</a>
+      </div>
+    </div>
+    <div class="hero-art"><img src="icon.png" alt="Salsa app icon"></div>
+  </div>
+
+  <section id="install">
+    <h2>Install Salsa in a-Shell</h2>
+    <p class="sub">Salsa Installer runs inside the free a-Shell (or a-Shell mini) app and signs the main Salsa app with your Apple ID.</p>
+    <div class="grid">
+      <div class="card">
+        <span class="pill">Recommended</span>
+        <h3>1. Get a-Shell + a loopback VPN</h3>
+        <p>Install <a href="https://apps.apple.com/app/id1473805438">a-Shell</a> or <a href="https://apps.apple.com/app/id1543537943">a-Shell mini</a>. For on-device pairing, add the Salsa loopback profile to Clash Mi (or your loopback VPN) and connect it.</p>
+        <div class="actions">
+          <a class="btn secondary" href="https://apps.apple.com/app/id1473805438">a-Shell</a>
+          <a class="btn secondary" href="loopback.yaml">Loopback profile</a>
+        </div>
+      </div>
+      <div class="card">
+        <h3>2. Run the install line</h3>
+        <p>Open a-Shell and paste this line. It installs the <code>salsa</code> command and the Salsa Installer package.</p>
+        <div class="code"><code id="install-line">curl -fsSL https://jaycetheog081-ux.github.io/salsa/install.sh | sh</code><button class="copy" data-copy="#install-line">Copy</button></div>
+        <h3>3. Type <code>salsa</code></h3>
+        <p>In the Salsa Installer page, choose <b>Salsa</b>, tap Install, sign in with your Apple ID, complete 2FA, and pair this iPhone once when Settings shows <b>Pair with Salsa</b>.</p>
+      </div>
+    </div>
+    <div class="notice" style="margin-top:14px">The installer needs a short-lived Apple ID app-specific session; your password goes only to Apple's sign-in service and is never stored. Use Wi-Fi for the first pairing, enable Developer Mode, and keep a-Shell in the foreground while Salsa works.</div>
+  </section>
+
+  <section id="features">
+    <h2>What’s inside</h2>
+    <p class="sub">A focused sideloading app with a warm terracotta and cream theme and native iOS patterns — no noisy dashboards.</p>
+    <div class="features">
+      <div class="feature"><b>Apple ID sign-in</b><span>GSA SRP + 2FA, anisette, automatic device registration, development certificate, App ID and 7-day provisioning profile.</span></div>
+      <div class="feature"><b>On-device signing</b><span>RorkSign signs imported IPAs locally. Certificates and configuration profiles can also be imported from Files.</span></div>
+      <div class="feature"><b>Local OTA install</b><span>A built-in local HTTPS server and itms-services manifest install the signed IPA through iOS itself.</span></div>
+      <div class="feature"><b>Keychain storage</b><span>Credentials, p12/password/profile and Apple ID account tokens stay in the iOS Keychain.</span></div>
+      <div class="feature"><b>a-Shell installer</b><span>Pairs and installs with Apple ID, including certificate management and refresh for the main Salsa app.</span></div>
+      <div class="feature"><b>Native theme</b><span>Warm salsa red, cream surfaces, charcoal ink, system typography, grouped lists and dark mode.</span></div>
+    </div>
+  </section>
+
+  <section id="direct">
+    <h2>Direct install</h2>
+    <div class="card">
+      <h3>Certificate-signed IPA required</h3>
+      <p>Direct web installation needs an IPA signed with an enterprise certificate you own or are authorized to use. Salsa does not bundle or use the Yonsei Medical certificate or any third-party enterprise certificate.</p>
+      <div class="actions">
+        <span class="btn disabled">Direct Install — bring your own certificate</span>
+        <a class="btn secondary" href="salsa.json">AltSource JSON</a>
+      </div>
+      <p style="margin-top:12px;margin-bottom:0">To use your own certificate, sign <code>Salsa-unsigned.ipa</code> with your certificate/profile, upload the signed IPA and a <code>manifest.plist</code> to this site, then update the direct-install button to your <code>itms-services://</code> link.</p>
+    </div>
+  </section>
+
+  <section id="help">
+    <h2>Help</h2>
+    <details>
+      <summary>Pairing doesn’t show “Pair with Salsa” in Settings</summary>
+      <p>Join Wi-Fi, turn on the Clash Mi loopback VPN with the profile above, and keep Salsa running in a-Shell. Open Settings › Privacy &amp; Security › Developer Mode. If you don’t see Developer Mode, start pairing first; it appears once Salsa advertises itself.</p>
+    </details>
+    <details>
+      <summary>Why does my app expire after 7 days?</summary>
+      <p>Free Apple IDs issue 7-day development profiles. Open Salsa or the Salsa Installer again to refresh the profile and re-sign before or after it expires.</p>
+    </details>
+    <details>
+      <summary>Can I install with a certificate instead of Apple ID?</summary>
+      <p>Yes. In the main Salsa app, choose Certificate mode and import a .p12 with its .mobileprovision, or use the Salsa Installer’s certificate option.</p>
+    </details>
+    <details>
+      <summary>Is my Apple ID password saved?</summary>
+      <p>No. The password is used only for Apple’s GSA sign-in and 2FA challenge; session tokens and certificates are kept in secure storage.</p>
+    </details>
+  </section>
+
+  <footer>
+    <span>Salsa — Apple ID sideloading. Not affiliated with Apple.</span>
+    <span>Built on MIT-licensed <a href="https://github.com/barismd/BariStore">BariStore</a> / <a href="https://github.com/iamgasgass/sibootX">siboot X</a> engines. <a href="https://github.com/jaycetheog081-ux/salsa">Source</a></span>
+  </footer>
+</div>
+<script>
+document.querySelectorAll('.copy').forEach(function(btn){
+  btn.addEventListener('click',function(){
+    var el=document.querySelector(btn.getAttribute('data-copy'));
+    var text=el?el.textContent.trim():'';
+    function done(){btn.textContent='Copied';btn.classList.add('done');setTimeout(function(){btn.textContent='Copy';btn.classList.remove('done')},1800)}
+    if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(done).catch(fallback)}else{fallback()}
+    function fallback(){var t=document.createElement('textarea');t.value=text;document.body.appendChild(t);t.select();try{document.execCommand('copy')}catch(e){}document.body.removeChild(t);done()}
+  });
+});
+</script>
+</body>
+</html>

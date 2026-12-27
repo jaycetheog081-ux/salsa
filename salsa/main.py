@@ -1,0 +1,583 @@
+"""The `salsa` command in a-Shell.
+
+    salsa                open Salsa
+    salsa refresh        refresh the apps Salsa installed
+    salsa refresh ID     refresh one (its bundle ID)
+    salsa openjit APP    open APP with JIT
+    salsa openjit lc APP open an app inside LiveContainer with JIT
+    salsa update         update Salsa
+    salsa log            print the log
+    salsa --version
+
+Salsa runs in the a-Shell window it was started in and shows its page in
+that window's own browser (`internalbrowser`): a-Shell keeps running only
+while it's in front, or while a Picture in Picture it plays is shown
+(pairing), and Safari would leave it in the background with nothing playing.
+Typed in that window while it runs: `quit` quits, `log` prints the log,
+`refresh` refreshes; an empty line does nothing. `salsa` typed in another
+window finds the running one and shows its page there, and `salsa refresh`
+(a Shortcut's Execute Command, README) has it refresh, or refreshes without
+the page when none runs, answering in one line as BariStore's `baristore
+refresh` does. As BariStore does, Salsa makes its page's listener again
+when iOS took it (web.py), and starts again into a new build after an update,
+at the same address (the page reloads by itself)."""
+
+import os
+import queue
+import socket
+import sys
+import textwrap
+import threading
+import time
+
+from . import VERSION, ashell, held, state
+from .log import line as log
+
+UPDATED = 75        # main()'s answer when Salsa is to start again into a new build
+
+USAGE = """salsa          open Salsa
+salsa refresh  refresh your apps
+salsa refresh BUNDLE-ID
+                 refresh one app
+salsa openjit APP [script]
+                 open APP with JIT
+                 (its bundle id)
+salsa openjit lc APP [script]
+                 open APP with JIT
+                 in LiveContainer
+                 (its identifier)
+salsa update   update Salsa
+salsa log      print the log
+salsa --version"""
+
+BOLD, DIM, GREEN, RED, CYAN = "1", "2", "32", "31", "36"
+# Terminal lines are 34 columns at most: the smallest iPhone upright.
+COLUMNS = 34
+
+
+def say(text=""):
+    """A line for the terminal; never fails (a closed window)."""
+    try:
+        print(text, flush=True)
+    except (OSError, ValueError):
+        pass
+
+
+def style(code, text):
+    return "\x1b[%sm%s\x1b[0m" % (code, text)
+
+
+def lines(text, how=None):
+    for line in textwrap.wrap(text, COLUMNS) or [""]:
+        say(style(how, line) if how else line)
+
+
+# What to set once, before the first start: lines of 34 columns at most. The
+# README says the same in more words.
+def checklist(app=None):
+    app = app or ashell.app_name()
+    keep = textwrap.wrap("Keep %s open while Salsa works. While you pair, a Picture in Picture keeps "
+                         "it running and shows the code." % app, COLUMNS - 3)
+    return ["Before you start:",
+            "",
+            "1. Developer Mode: On",
+            "   Settings › Privacy & Security",
+            "   (not there? it shows once",
+            "   Salsa starts pairing)",
+            "2. Loopback: On, on Wi-Fi",
+            "   (in WireGuard:",
+            "   Salsa shows how)",
+            "3. Local Network: Allow",
+            "   (when %s asks)" % app] + ["4. " + keep[0]] + ["   " + l for l in keep[1:]]
+
+
+def read_line():
+    """A line typed in the window, None at the input's end."""
+    try:
+        line = sys.stdin.readline()
+    except (OSError, ValueError, KeyboardInterrupt):
+        return None
+    return line if line else None
+
+
+def first_start():
+    """The checklist, the first time Salsa starts, until Return."""
+    seen = state.path("welcomed")
+    if os.path.exists(seen):
+        return
+    for i, line in enumerate(checklist()):
+        say(style(BOLD + ";" + CYAN, line) if i == 0 else line)
+    say()
+    say(style(BOLD, "Press Return to open Salsa."))
+    read_line()
+    try:
+        state.write_private(seen, b"")
+    except OSError:
+        pass
+    say()
+
+
+def local_network_first():
+    """Before the first pairing: pairing announces Salsa on the local
+    network, which iOS lets a-Shell do only once the user allowed it, and
+    asks that only while a-Shell is in front. So, unpaired and on Wi-Fi, one
+    mDNS question to this iPhone's own Wi-Fi address makes iOS ask now;
+    refused, the window says where to allow it and waits for Return
+    (BariStore's way)."""
+    from .pairing import flow, netinfo
+    if flow.load_record() is not None:
+        return
+    wifi = (netinfo.discover().get("wifi") or {}).get("addr")
+    if not wifi:
+        return
+    if _ask_local_network(wifi):
+        return
+    say(style(BOLD + ";" + CYAN, "Local Network"))
+    lines("Pairing needs it: tap Allow, or turn it on in Settings › Privacy & Security › Local Network.")
+    say()
+    say(style(BOLD, "Then press Return."))
+    read_line()
+    if _ask_local_network(wifi):
+        log("pair: Local Network allowed")
+    else:
+        say(style(RED, "! Still off: pairing can't work."))
+    say()
+
+
+def _ask_local_network(addr):
+    from .pairing import mdns
+    question = mdns.header(0, flags=0, questions=1) + mdns.name("_remotepairing._tcp.local") + b"\x00\x0c\x00\x01"
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.sendto(question, (addr, mdns.PORT))
+        return True
+    except OSError as e:
+        log("pair: no Local Network access yet (%s)" % e)
+        return False
+    finally:
+        s.close()
+
+
+class Running:
+    """Where Salsa answers: "<port> <key>" in ~/Documents/.salsa/running,
+    kept from one run to the next (while the port is free), so a page left
+    open, or restored by a-Shell after iOS ended it, finds the next run."""
+
+    def __init__(self, port, key):
+        self.port, self.key = port, key
+
+    @classmethod
+    def load(cls):
+        parts = state.read_text("running").split()
+        try:
+            return cls(int(parts[0]), parts[1]) if len(parts) == 2 and len(parts[1]) == 32 else None
+        except ValueError:
+            return None
+
+    def save(self):
+        try:
+            state.write_private(state.path("running"), "%d %s" % (self.port, self.key))
+        except OSError:
+            pass
+
+    def url(self):
+        return "http://127.0.0.1:%d/%s/" % (self.port, self.key)
+
+    def ask(self, path, body=None, timeout=8):
+        """The running Salsa's answer (JSON) to a GET, or to a POST of
+        `body`; None when it doesn't answer."""
+        from . import http
+        try:
+            client = http.Client(timeout=timeout, fresh=True)
+            r = client.get(self.url() + path) if body is None else client.request("POST", self.url() + path,
+                                                                                   json=body)
+            return r.json() if r.ok else None
+        except Exception:
+            return None
+
+    def answers(self):
+        """Whether a Salsa answers here (one running in another window)."""
+        from . import http
+        try:
+            r = http.Client(timeout=4, fresh=True).get(self.url() + "api/ping")
+            return r.ok and (r.json() or {}).get("salsa") is True
+        except Exception:
+            return None
+
+
+def free_port(saved):
+    """A port nothing on the iPhone listens on: the last one while it's free,
+    so a page left open finds Salsa again."""
+    def taken(p):
+        # Bound as the page's server binds (SO_REUSEADDR): the last run's
+        # closed connections on that port don't make it taken.
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            s.bind(("127.0.0.1", p))
+            return False
+        except OSError:
+            return True
+        finally:
+            s.close()
+
+    if saved and not taken(saved):
+        return saved
+    while True:
+        p = 49200 + int.from_bytes(os.urandom(2), "big") % 12000
+        if p != 62078 and not taken(p):
+            return p
+
+
+def show_page(url):
+    if not ashell.show_page(url):
+        say("Open this address in a browser:")
+        say(url)
+
+
+def leave_group_folder():
+    """A command a Shortcut runs starts in a-Shell's shared App Group folder:
+    the window then stays there after Salsa. Documents instead, where the
+    terminal starts."""
+    try:
+        if "/Shared/AppGroup/" in os.getcwd():
+            os.chdir(os.path.dirname(state.home()))
+    except OSError:
+        pass
+
+
+def main(argv, restarted=False, kept=None):
+    os.makedirs(state.home(), exist_ok=True)
+    leave_group_folder()
+    command = argv[0] if argv else None
+    if command in ("--version", "-V"):
+        say("Salsa %s" % VERSION)
+        return 0
+    known = {None: 1, "update": 1, "log": 1, "refresh": 2, "openjit": 4 if argv[1:2] == ["lc"] else 3}
+    if command in ("-h", "--help", "help") or command not in known or len(argv) > known[command] or \
+            (command == "openjit" and len(argv) < (3 if argv[1:2] == ["lc"] else 2)):
+        say(USAGE)
+        return 0 if command in ("-h", "--help", "help") else 2
+    if command == "log":
+        text = state.read_text("salsa.log").rstrip()
+        say(text or "Salsa hasn't run yet.")
+        return 0
+    running = Running.load()
+    there = running if running and running.answers() else None
+    if command == "refresh":
+        only = argv[1] if len(argv) > 1 else None
+        return refresh_there(there, only) if there else refresh(only)
+    if command == "openjit" and argv[1] == "lc":
+        return open_jit_lc(argv[2], argv[3] if len(argv) > 3 else None, there)
+    if command == "openjit":
+        return open_jit(argv[1], argv[2] if len(argv) > 2 else None, there)
+    if command == "update":
+        if there:
+            say(style(BOLD, "Salsa is running: update it"))
+            say(style(BOLD, "from About › Check for updates."))
+            show_page(there.url())
+            return 0
+        return update()
+    if there and not restarted:
+        say(style(BOLD, "Salsa is running already."))
+        show_page(there.url())
+        return 0
+    return serve(running, restarted, {} if kept is None else kept)
+
+
+def one_line(text):
+    return " ".join(str(text).split())
+
+
+def ended(task, failing, asked=None):
+    """The answer of a task the command followed, in one plain line (a
+    Shortcut gets the command's output, as BariStore's); whether it went
+    well."""
+    error = task.get("error") or ""
+    if asked:
+        say("%s: %s needs an answer on Salsa's page. Open Salsa and try there." % (failing, asked))
+    elif error:
+        error = one_line(error)
+        say("%s: %s" % (failing, error[:1].lower() + error[1:]))
+    else:
+        say(one_line(task.get("result") or "Done."))
+    return not error and not asked
+
+
+def follow_here(app, failing):
+    """A task of a Salsa without the page (none ran): its answer. A question
+    it asks (a certificate to revoke, a download to confirm) needs the page:
+    it's answered with Cancel and said."""
+    import time
+    asked = None
+    while True:
+        time.sleep(0.3)
+        snapshot = app.snapshot()
+        q = snapshot.get("question")
+        if q:
+            asked = q.get("title") or "A question"
+            app.answer(q["id"], None)
+        task = snapshot.get("task")
+        if task and not task.get("running"):
+            return 0 if ended(task, failing, asked) else 1
+
+
+def follow_there(r, request, failing):
+    """A task of the running Salsa: started there, its answer here; its page
+    shows a question it asks."""
+    import time
+    if (r.ask("api/ping") or {}).get("busy"):
+        say("%s: Salsa is busy with something else." % failing)
+        return 1
+    if (r.ask("api/action", request) or {}).get("ok") is not True:
+        say("%s: Salsa didn't answer." % failing)
+        return 1
+    lost, asked = 0, False
+    while True:
+        time.sleep(0.5)
+        snapshot = r.ask("api/state")
+        if snapshot is None:
+            lost += 1
+            if lost == 10:
+                say("%s: Salsa stopped answering." % failing)
+                return 1
+            continue
+        lost = 0
+        if snapshot.get("question") and not asked:
+            asked = True
+            show_page(r.url())
+        task = snapshot.get("task")
+        if task and not task.get("running"):
+            return 0 if ended(task, failing) else 1
+
+
+def refresh(only=None):
+    """`salsa refresh [bundle ID]` with no Salsa running: every app (or
+    that one) refreshed, without the page (the Refresh all Shortcut; in the
+    background too, where a-Shell gives the output to Shortcuts). Mobile
+    Data Mode isn't offered (`headless`): on mobile data alone, it says so."""
+    from . import app as app_mod
+    log("Salsa %s refreshing %s, without the page" % (VERSION, only or "every app"))
+    held.start()
+    loopback(True)
+    try:
+        app = app_mod.App()
+        app.headless = True
+        if not app.spawn_task("apps", "Refreshing", lambda a: a.refresh(only)):
+            say("Can't refresh: Salsa is busy.")
+            return 1
+        return follow_here(app, "Can't refresh")
+    finally:
+        loopback(False)
+
+
+def refresh_there(r, only=None):
+    """`salsa refresh [bundle ID]` while Salsa runs: that one refreshes."""
+    return follow_there(r, {"action": "refresh", "bundle_id": only} if only else {"action": "refresh"},
+                        "Can't refresh")
+
+
+def loopback(on):
+    """Salsa's WireGuard server (device/wireguard.py) while Salsa runs:
+    on with Salsa, off as it quits or updates, so the next build can take
+    the port. Not with a stand-in iPhone (SALSA_DEVICE: tests)."""
+    from .device import session, wireguard
+    if not on:
+        wireguard.stop()
+    elif not session.override_endpoint():
+        wireguard.start()
+
+
+def open_jit(name, script, there):
+    """`salsa openjit APP [script]`: a Shortcut on the Home Screen opens an
+    app with JIT, through the running Salsa or here. Here, an app that is
+    served (an emulator's JIT requests) is served until it detaches or quits,
+    before the command ends."""
+    from . import app as app_mod
+    from .device import jit
+    if script is not None and script not in jit.SCRIPTS:
+        say(USAGE)
+        return 2
+    bundle_id, shown = app_mod.jit_target(name)
+    failing = "Can't open %s with JIT" % shown
+    if there:
+        return follow_there(there, {"action": "jit", "bundle_id": bundle_id, "name": shown, "script": script or ""},
+                            failing)
+    held.start()
+    loopback(True)
+    try:
+        app = app_mod.App()
+        app.headless = True               # no page: Mobile Data Mode isn't offered
+        if not app.spawn_task("jit", "JIT for %s" % shown, lambda a: a.enable_jit(bundle_id, shown, script)):
+            say("%s: Salsa is busy." % failing)
+            return 1
+        code = follow_here(app, failing)
+        for t in jit.serving():
+            t.join()
+        return code
+    finally:
+        loopback(False)
+
+
+def open_jit_lc(bundle_id, script, there):
+    """`salsa openjit lc APP [script]`: an app inside LiveContainer, by its
+    identifier (Tools › JIT › In LiveContainer), opened with JIT at once: no
+    page, no LiveContainer screen."""
+    from . import app as app_mod, lcapps
+    from .device import jit
+    if script is not None and script not in jit.SCRIPTS:
+        say(USAGE)
+        return 2
+    bundle_id = bundle_id.strip()
+    shown = lcapps.name_of(bundle_id)
+    failing = "Can't open %s with JIT" % shown
+    if there:
+        return follow_there(there, {"action": "jit", "lc": True, "bundle_id": bundle_id, "name": shown,
+                                    "script": script or ""}, failing)
+    held.start()
+    loopback(True)
+    try:
+        app = app_mod.App()
+        app.headless = True               # no page: Mobile Data Mode isn't offered
+        if not app.spawn_task("jit", "JIT for %s" % shown, lambda a: a.enable_jit_lc(bundle_id, script)):
+            say("%s: Salsa is busy." % failing)
+            return 1
+        code = follow_here(app, failing)
+        for t in jit.serving():
+            t.join()
+        return code
+    finally:
+        loopback(False)
+
+
+def update():
+    from . import update as updater
+    try:
+        version = updater.run(lambda step: say(step))
+    except RuntimeError as e:
+        say(style(RED, "! %s" % e))
+        return 1
+    if version is None:
+        say("Salsa %s is the newest." % VERSION)
+    else:
+        say(style(GREEN, "✓") + " " + style(BOLD, "Updated to %s." % version))
+        say("Type salsa to open it.")
+    return 0
+
+
+def refresh_typed(app, running, parts):
+    """`refresh` (or `salsa refresh`, with a bundle ID or not) typed in
+    Salsa's window: the page's refresh, its answer said here at its end
+    (siboot 2.1.0)."""
+    from .app import BUSY
+    args = parts[2:] if parts[0] == "salsa" else parts[1:]
+    only = args[0] if args else None
+    if not app.spawn_task("apps", "Refreshing", lambda x: x.refresh(only)):
+        say("Can't refresh: %s" % BUSY)
+        return
+
+    def wait():
+        import time
+        while True:
+            time.sleep(0.5)
+            snap = app.snapshot()
+            if snap.get("question"):
+                show_page(running.url())
+            task = snap.get("task")
+            if task and not task.get("running"):
+                ended(task, "Can't refresh")
+                return
+
+    threading.Thread(target=wait, daemon=True, name="refresh").start()
+
+
+def read_lines(typed):
+    """The window's lines into `typed`, then None at the input's end."""
+    while True:
+        line = read_line()
+        typed.put(line)
+        if line is None:
+            return
+
+
+def serve(saved, restarted, kept):
+    """Salsa: serves its page until it's quit (Settings › Quit Salsa, quit
+    or Ctrl-C in its window) or updated (then main() answers UPDATED). The
+    window's lines come from one reader kept across builds (launcher.py): a
+    reader of the build before would take a Return meant for this one."""
+    from . import app as app_mod
+    from . import web
+    if not restarted:
+        say(style(BOLD, "Salsa %s" % VERSION))
+        say(style(DIM, "by Salsa"))
+        say()
+        first_start()
+        local_network_first()
+    port = free_port(saved.port if saved else None)
+    running = Running(port, saved.key if saved else os.urandom(16).hex())
+    held.start()
+    loopback(True)
+    app = app_mod.App()
+    events = queue.Queue()
+    app.on_updated = lambda: events.put("updated")
+    server = web.Web(app, port, running.key, lambda: events.put("quit"))
+    try:
+        server.start()
+    except OSError as e:
+        loopback(False)
+        say("Salsa can't serve its page on port %d: %s" % (port, e))
+        return 1
+    running.save()
+    threading.Thread(target=server.watch, daemon=True, name="watch").start()
+    log("Salsa %s %s on port %d" % (VERSION, "started again" if restarted else "starting", port))
+    if not restarted:
+        show_page(running.url())
+        say(style(GREEN, "▶") + " " + style(BOLD, "Salsa runs in this window."))
+        say(style(DIM, "Type quit to close it, log for"))
+        say(style(DIM, "its log, refresh to refresh your"))
+        say(style(DIM, "apps."))
+    app.refresh_catalog()
+
+    typed = kept.get("lines")
+    if typed is None:
+        typed = kept["lines"] = queue.Queue()
+        threading.Thread(target=read_lines, args=(typed,), daemon=True, name="stdin").start()
+    try:
+        while True:
+            try:
+                event = events.get(timeout=0.3)
+                break
+            except queue.Empty:
+                pass
+            try:
+                line = typed.get_nowait()
+            except queue.Empty:
+                continue
+            # "quit" quits, "log" prints the log, "refresh" refreshes, other
+            # words get a hint; an empty line and the input's end do nothing
+            # (a Shortcut's Execute Command can send one: BariStore 1.2.4-alpha.1).
+            if line is None or not line.strip():
+                continue
+            word = line.strip()
+            parts = word.split()
+            if word in ("q", "quit", "exit"):
+                event = "quit"
+                break
+            if word in ("log", "salsa log"):
+                say(state.read_text("salsa.log").rstrip())
+            elif parts[:1] == ["refresh"] or parts[:2] == ["salsa", "refresh"]:
+                refresh_typed(app, running, parts)
+            else:
+                lines("Salsa runs here: quit closes it, log prints its log, refresh refreshes your apps.")
+    except KeyboardInterrupt:
+        event = "quit"
+    server.stop()
+    app.drop_session()
+    loopback(False)
+    held.stop()
+    if event == "updated":
+        say(style(GREEN, "✓") + " Salsa updated; starting it.")
+        return UPDATED
+    log("quit")
+    say("Salsa closed. Type salsa to open it again.")
+    return 0

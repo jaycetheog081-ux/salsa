@@ -1,0 +1,29 @@
+{
+  "name": "Salsa",
+  "identifier": "com.c0br4.salsa.source",
+  "subtitle": "Apple ID sideloading on-device",
+  "description": "Salsa is an on-device IPA signer and installer using your Apple ID. This source provides the latest unsigned Salsa app for the Salsa Installer.",
+  "iconURL": "https://jaycetheog081-ux.github.io/salsa/icon.png",
+  "tintColor": "#C1121F",
+  "apps": [
+    {
+      "name": "Salsa",
+      "bundleIdentifier": "com.c0br4.salsa",
+      "developerName": "Salsa",
+      "subtitle": "Apple ID sideloading app",
+      "localizedDescription": "Sign in with your Apple ID, import IPAs, sign on-device with RorkSign and install through local OTA. Warm terracotta theme, native grouped UI, Keychain credentials.",
+      "iconURL": "https://jaycetheog081-ux.github.io/salsa/icon.png",
+      "tintColor": "#C1121F",
+      "category": "Utilities",
+      "versions": [
+        {
+          "version": "1.0.0",
+          "date": "2026-12-27T03:06:07Z",
+          "localizedDescription": "Initial Salsa release.",
+          "downloadURL": "https://github.com/jaycetheog081-ux/salsa/releases/download/latest/Salsa-unsigned.ipa",
+          "size": 1
+        }
+      ]
+    }
+  ]
+}

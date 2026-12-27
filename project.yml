@@ -1,0 +1,62 @@
+name: Salsa
+options:
+  bundleIdPrefix: com.c0br4
+  deploymentTarget:
+    iOS: "18.0"
+  createIntermediateGroups: true
+
+packages:
+  RorkSign:
+    url: https://github.com/rorkai/rork-sign.git
+    from: 0.6.6
+  BigInt:
+    url: https://github.com/attaswift/BigInt.git
+    from: 6.0.0
+
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    CODE_SIGNING_REQUIRED: NO
+    CODE_SIGN_IDENTITY: ""
+    ENABLE_BITCODE: NO
+    ONLY_ACTIVE_ARCH: NO
+    CLANG_ENABLE_MODULES: YES
+    CLANG_ENABLE_OBJC_ARC: YES
+
+targets:
+  Salsa:
+    type: application
+    platform: iOS
+    dependencies:
+      - package: RorkSign
+        product: RorkSign
+      - package: BigInt
+        product: BigInt
+    sources:
+      - path: Salsa/Sources
+        excludes:
+          - "Info.plist"
+          - "Salsa.entitlements"
+    settings:
+      base:
+        PRODUCT_NAME: Salsa
+        PRODUCT_BUNDLE_IDENTIFIER: com.c0br4.salsa
+        INFOPLIST_FILE: Salsa/Sources/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: 1.0.0
+        CURRENT_PROJECT_VERSION: 1
+        SWIFT_VERSION: "5.0"
+        SWIFT_STRICT_CONCURRENCY: minimal
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ARCHS: arm64
+        SUPPORTS_MACCATALYST: NO
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Salsa/Sources/Salsa.entitlements
+        OTHER_LDFLAGS:
+          - "$(inherited)"
+          - "-framework"
+          - "Security"
+          - "-framework"
+          - "AVFoundation"
+          - "-framework"
+          - "Network"
